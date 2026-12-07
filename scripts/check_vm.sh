@@ -21,6 +21,17 @@ else warn "No sudo: if something is missing below, ask the VM admin to run setup
 section "NVIDIA driver and GPUs"
 if ! command -v nvidia-smi >/dev/null; then
   bad "nvidia-smi not found: no NVIDIA driver (sudo ubuntu-drivers install, or ask the admin)"
+elif ! smi_err=$(nvidia-smi -L 2>&1); then
+  echo "$smi_err" | sed 's/^/  /'
+  if grep -q 'version mismatch' <<<"$smi_err"; then
+    loaded=$(grep -oP 'Kernel Module\s+\K[0-9.]+' /proc/driver/nvidia/version 2>/dev/null || echo "?")
+    lib=$(grep -oP 'NVML library version:\s*\K[0-9.]+' <<<"$smi_err" || echo "?")
+    bad "Driver/library mismatch: kernel module $loaded loaded, user-space libraries $lib installed"
+    echo "    The driver was upgraded without a reboot. The GPU is unusable until the VM"
+    echo "    is rebooted (or the nvidia kernel modules are reloaded): ask the VM admin."
+  else
+    bad "nvidia-smi fails: the GPU is unusable, ask the VM admin"
+  fi
 else
   driver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)
   cuda=$(nvidia-smi | grep -oP 'CUDA Version:\s*\K[0-9.]+' || echo "?")
