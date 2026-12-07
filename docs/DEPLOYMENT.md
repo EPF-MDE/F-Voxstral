@@ -47,6 +47,7 @@ Le pipeline traite chaque segment de parole ainsi :
 ├── vllm/Dockerfile        # vllm/vllm-openai + extras audio (mistral_common[audio], librosa)
 ├── mock/                  # faux vLLM : mêmes endpoints, réponses factices
 └── scripts/
+    ├── check_vm.sh        # vérifie la VM en lecture seule, sans sudo (pilote, GPU, Docker, disque, ports)
     ├── setup_vm.sh        # installe Docker et NVIDIA Container Toolkit (une seule fois)
     └── deploy.sh          # build, démarrage, attente du healthcheck, test de bout en bout
 ```
@@ -78,19 +79,20 @@ OK: 3 segment(s) translated, latency avg 617 ms, max 621 ms
 
 ## 4. Déploiement sur la VM GPU partagée
 
-Prérequis : Ubuntu 22.04/24.04, pilote NVIDIA installé (`nvidia-smi` fonctionne), droits sudo pour l'installation initiale, environ 20 Go de disque libre. VRAM : environ 9,5 Go pour les poids en bf16, plus le cache KV.
+Prérequis : Ubuntu 22.04/24.04, pilote NVIDIA installé (`nvidia-smi` fonctionne, version ≥ 570 car l'image vLLM v0.10 est construite sur CUDA 12.8), environ 20 Go de disque libre. VRAM : environ 9,5 Go pour les poids en bf16, plus le cache KV. Les droits sudo ne sont nécessaires que si `setup_vm.sh` doit être lancé.
 
 ```bash
-# depuis ton PC
-scp -r Cloud_Project user@VM:~/voxtral-live      # ou git clone
 ssh user@VM
-cd ~/voxtral-live
+git clone -b v1 https://github.com/EPF-MDE/F-Voxstral.git ~/F-Voxstral
+cd ~/F-Voxstral
 
-# une seule fois par VM (si Docker / nvidia-container-toolkit ne sont pas déjà installés)
+# vérification en lecture seule, sans sudo : pilote, GPU, Docker, runtime NVIDIA, disque, ports
+./scripts/check_vm.sh
+
+# seulement si le check le demande (Docker ou NVIDIA Container Toolkit absent), avec sudo
 ./scripts/setup_vm.sh && newgrp docker
 
-# vérifier l'occupation du GPU et ajuster .env (GPU_ID, GPU_MEM_UTIL, ports)
-nvidia-smi
+# ajuster .env selon le check (GPU_ID, GPU_MEM_UTIL, ports, --dtype half sans bf16)
 cp .env.example .env && nano .env   # facultatif : deploy.sh crée .env et génère une clé API
 
 # déploiement et test automatique
@@ -144,6 +146,7 @@ Si vLLM échoue avec « No available memory for the cache blocks », augmenter `
 | `port is already allocated` | Port déjà pris (cas fréquent sur une VM partagée) : changer `APP_PORT` dans `.env`. |
 | `/healthz` répond `backend_unavailable` | vLLM charge encore le modèle : consulter `logs backend`. |
 | `could not select device driver "nvidia"` | NVIDIA Container Toolkit absent : lancer `scripts/setup_vm.sh`. |
+| `Failed to initialize NVML: Driver/library version mismatch` | Le pilote a été mis à jour (souvent par `unattended-upgrade`) sans redémarrage : le module noyau chargé (`cat /proc/driver/nvidia/version`) n'a plus la même version que les bibliothèques. Le GPU est inutilisable jusqu'au redémarrage de la VM, à demander à l'admin. Pour éviter que ça se reproduise, exclure `nvidia-` et `libnvidia-` de `Unattended-Upgrade::Package-Blacklist`. |
 | CUDA out of memory au démarrage | Le GPU est occupé par d'autres utilisateurs : baisser `GPU_MEM_UTIL`, changer `GPU_ID`, ou attendre. |
 | Aucun segment ne s'affiche | Le micro est trop faible : regarder la jauge « Niveau micro » et baisser `VAD_RMS_THRESHOLD`. |
 | Le bouton micro ne fait rien | Page ouverte via `http://IP_VM` au lieu de `localhost` : passer par le tunnel SSH. |
