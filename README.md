@@ -9,3 +9,5 @@ Voxtral Mini 3B servi par vLLM sur une VM GPU partagée, avec une app web (FastA
 ```
 
 Documentation complète : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+
+Prochaines étapes : [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md)
