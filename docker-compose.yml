@@ -1,11 +1,14 @@
-# Base stack: the web app. Combine with ONE backend override:
-#   GPU VM : docker compose -f docker-compose.yml -f compose.gpu.yml up -d --build
-#   Local  : docker compose -f docker-compose.yml -f compose.mock.yml up -d --build
+# Base stack: the web app, plus on-demand test and tool services.
+# The backend comes from ONE override, chosen by COMPOSE_FILE in .env:
+#   GPU VM : COMPOSE_FILE=docker-compose.yml:compose.gpu.yml   (vLLM + Voxtral)
+#   Local  : COMPOSE_FILE=docker-compose.yml:compose.mock.yml  (mock, no GPU)
+# Everything runs with `docker compose` only: no sudo, no script, no host tool.
 name: voxtral-live
 
 services:
   app:
     build: ./app
+    image: voxtral-live-app
     env_file: .env
     environment:
       VLLM_BASE_URL: http://backend:8000/v1
@@ -16,3 +19,29 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+  # End-to-end test: streams audio over the WebSocket, checks that translations
+  # come back, exits non-zero otherwise. Starts the stack if it is not running.
+  #   docker compose run --rm smoke                          # synthetic signal
+  #   docker compose run --rm smoke --wav /audio/sample.wav  # speech from ./audio
+  smoke:
+    build: ./app
+    image: voxtral-live-app
+    profiles: [test]
+    entrypoint: ["python", "tools/smoke_test.py", "--url", "ws://app:8080/ws", "--target", "fr"]
+    volumes:
+      - ./audio:/audio:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  # Converts ./audio/$AUDIO_IN (any format, default parole.mp3) to
+  # ./audio/sample.wav, 16 kHz mono 16-bit, for the smoke test.
+  #   AUDIO_IN=parole.m4a docker compose run --rm convert
+  convert:
+    image: linuxserver/ffmpeg:latest
+    profiles: [tools]
+    volumes:
+      - ./audio:/audio
+    command: ["-hide_banner", "-loglevel", "error", "-y", "-i", "/audio/${AUDIO_IN:-parole.mp3}",
+              "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", "/audio/sample.wav"]

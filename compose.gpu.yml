@@ -1,5 +1,24 @@
 # Real backend: Voxtral served by vLLM on an NVIDIA GPU.
 services:
+  # One-shot: downloads the model weights into the hf-cache volume, then exits.
+  # `up` runs it before the backend; already-downloaded files are skipped.
+  # To download ahead of time: docker compose run --rm model-download
+  model-download:
+    image: vllm/vllm-openai:${VLLM_VERSION:-v0.10.1.1}
+    env_file: .env
+    entrypoint: ["python3", "-c"]
+    command:
+      - |
+        import os
+        from huggingface_hub import snapshot_download
+        model = os.environ.get("MODEL_NAME") or "mistralai/Voxtral-Mini-3B-2507"
+        # vLLM loads the Mistral-format files (--load_format/--config_format mistral):
+        # skip the duplicate Hugging Face-format shards (model-0000x-of-0000y.safetensors).
+        path = snapshot_download(model, allow_patterns=["consolidated.safetensors", "*.json"])
+        print("Model ready:", path, flush=True)
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+
   backend:
     build:
       context: ./vllm
@@ -10,7 +29,7 @@ services:
       --model ${MODEL_NAME:-mistralai/Voxtral-Mini-3B-2507}
       --tokenizer_mode mistral --config_format mistral --load_format mistral
       --max-model-len ${MAX_MODEL_LEN:-8192}
-      --gpu-memory-utilization ${GPU_MEM_UTIL:-0.45}
+      --gpu-memory-utilization ${GPU_MEM_UTIL:-0.30}
       --max-num-seqs ${MAX_NUM_SEQS:-8}
       --api-key ${VLLM_API_KEY:-EMPTY}
       --port 8000
@@ -27,13 +46,32 @@ services:
             - driver: nvidia
               device_ids: ["${GPU_ID:-0}"]
               capabilities: [gpu]
+    depends_on:
+      model-download:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 900s   # first start downloads ~9 GB of weights
+      start_period: 600s   # weights already downloaded: loading + CUDA graphs take a few minutes
     restart: unless-stopped
+
+  # GPU status seen from a container: checks the NVIDIA runtime and the driver,
+  # and shows free memory before choosing GPU_ID / GPU_MEM_UTIL.
+  #   docker compose run --rm gpu-check
+  gpu-check:
+    image: vllm/vllm-openai:${VLLM_VERSION:-v0.10.1.1}
+    profiles: [tools]
+    entrypoint: ["nvidia-smi"]
+    command: ["--query-gpu=index,name,compute_cap,memory.total,memory.used,memory.free,utilization.gpu", "--format=csv"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]
 
 volumes:
   hf-cache:
