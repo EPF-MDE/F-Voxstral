@@ -28,8 +28,20 @@ if ! command -v nvidia-ctk >/dev/null; then
   sudo apt-get update -y
   sudo apt-get install -y nvidia-container-toolkit
 fi
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl restart docker
+# Restarting Docker stops every running container: on a shared VM, do it only
+# when the NVIDIA runtime is not registered yet.
+if sudo docker info 2>/dev/null | grep -qi 'Runtimes:.*nvidia'; then
+  log "NVIDIA runtime already registered in Docker: no restart needed"
+else
+  sudo nvidia-ctk runtime configure --runtime=docker
+  running=$(sudo docker ps -q | wc -l)
+  if (( running > 0 )); then
+    log "Restarting Docker will stop ${running} running container(s) (other users?)"
+    read -r -p "Continue? [y/N] " ans
+    [[ "$ans" == [yY] ]] || { echo "Aborted: restart Docker later with 'sudo systemctl restart docker'." >&2; exit 1; }
+  fi
+  sudo systemctl restart docker
+fi
 
 log "4/4 Testing GPU access from a container"
 sudo docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi -L
