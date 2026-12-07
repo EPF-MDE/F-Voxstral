@@ -31,7 +31,7 @@ Le pipeline traite chaque segment de parole ainsi :
 | Un seul GPU pour plusieurs utilisateurs/services | `GPU_MEM_UTIL` (par défaut 0,30, réglé pour la L40S de la VM) limite la VRAM réservée par vLLM. `GPU_ID` choisit la carte. |
 | Vérifier qu'il reste de la place avant de lancer | `docker compose run --rm gpu-check` affiche la VRAM libre de chaque GPU, vue depuis un conteneur. |
 | Pas de sudo sur la VM | Tout passe par `docker compose` : être membre du groupe `docker` suffit. Aucun script ni outil à installer sur l'hôte (même `ffmpeg` tourne dans un conteneur). |
-| Conflits de ports avec les autres utilisateurs | `APP_PORT` et `VLLM_PORT` se règlent dans `.env`. |
+| Conflits de ports avec les autres utilisateurs | `APP_PORT` et `BACKEND_PORT` se règlent dans `.env`. |
 | Sécurité sur une machine partagée | Ports liés à `127.0.0.1`. vLLM est protégé par `--api-key`. L'accès passe par un tunnel SSH. |
 | Saturation du GPU | `MAX_CONCURRENT_REQUESTS` (sémaphore global côté app) et `MAX_NUM_SEQS` (côté vLLM). Si la file d'une session déborde, le segment le plus ancien est abandonné pour rester en temps réel. |
 | Téléchargement des poids | Service `model-download` : il télécharge le modèle dans le volume Docker `hf-cache` avant le démarrage de vLLM, une seule fois. Seuls les poids au format Mistral sont téléchargés (environ 9 Go au lieu de 18). |
@@ -161,7 +161,7 @@ Si vLLM échoue avec « No available memory for the cache blocks », augmenter `
 | `GPU_ID` | `0` | Index du GPU (`docker compose run --rm gpu-check`) |
 | `GPU_MEM_UTIL` | `0.30` | Fraction de VRAM réservée par vLLM |
 | `MAX_MODEL_LEN` / `MAX_NUM_SEQS` | `8192` / `8` | Contexte maximum et nombre de séquences simultanées |
-| `APP_PORT` / `APP_BIND` / `VLLM_PORT` | `8080` / `127.0.0.1` / `8000` | Ports exposés sur l'hôte |
+| `APP_PORT` / `APP_BIND` / `BACKEND_PORT` | `8080` / `127.0.0.1` / `8000` | Ports exposés sur l'hôte |
 | `MAX_CONCURRENT_REQUESTS` | `4` | Nombre maximum de requêtes simultanées vers le GPU (toutes sessions confondues) |
 | `VAD_RMS_THRESHOLD` | `400` | Seuil d'énergie de parole. L'augmenter si le bruit déclenche des segments. |
 | `VAD_SILENCE_MS` | `700` | Durée de silence qui termine un segment. Plus bas = plus réactif, mais phrases coupées. |
@@ -177,6 +177,7 @@ Si vLLM échoue avec « No available memory for the cache blocks », augmenter `
 | `permission denied while trying to connect to the Docker daemon socket` | L'utilisateur n'est pas dans le groupe `docker`, ou vient d'y être ajouté : se déconnecter et se reconnecter. Sinon, demander à l'admin de l'y ajouter. |
 | `could not select device driver "nvidia"` | NVIDIA Container Toolkit absent ou non configuré pour Docker : à installer par l'admin. |
 | `Failed to initialize NVML: Driver/library version mismatch` | Le pilote a été mis à jour (souvent par `unattended-upgrade`) sans redémarrage : le module noyau chargé (`cat /proc/driver/nvidia/version`) n'a plus la même version que les bibliothèques. Le GPU est inutilisable jusqu'au redémarrage de la VM, à demander à l'admin. Pour éviter que ça se reproduise, exclure `nvidia-` et `libnvidia-` de `Unattended-Upgrade::Package-Blacklist`. |
+| Le backend reste bloqué après `Port 8000 is already in use, trying port 8001`, puis devient `unhealthy` | `.env` ancien qui définit `VLLM_PORT` : vLLM lit cette variable pour ses ports internes et se bloque. La renommer en `BACKEND_PORT` (ou recréer `.env` depuis `.env.example`). |
 | `model-download` échoue (réseau, limite Hugging Face) | Le relancer : les fichiers déjà téléchargés sont conservés. Renseigner `HF_TOKEN` en cas de limite de débit. |
 | CUDA out of memory au démarrage | Le GPU est occupé par d'autres utilisateurs (`docker compose run --rm gpu-check`) : baisser `GPU_MEM_UTIL`, changer `GPU_ID`, ou attendre. |
 | Aucun segment ne s'affiche | Le micro est trop faible : regarder la jauge « Niveau micro » et baisser `VAD_RMS_THRESHOLD`. |
